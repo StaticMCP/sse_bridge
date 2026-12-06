@@ -1,0 +1,47 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened ]
+
+permissions: {}
+
+jobs:
+  automerge:
+    if: github.repository == 'StaticMCP/sse_bridge' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+    - name: Fetch metadata
+      id: metadata
+      uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Check main branch rules
+      id: guard
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        has_checks=$(gh api "repos/${GITHUB_REPOSITORY}/rules/branches/main" --jq 'any(.[]; .type == "required_status_checks" and ((.parameters.required_status_checks // []) | length > 0))')
+        if [ "$has_checks" = "true" ]; then
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::main requires no status checks, so auto-merge would merge before CI. Skipping."
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+    - name: Enable auto-merge
+      if: steps.guard.outputs.enabled == 'true' && (steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor')
+      env:
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        echo "Update type: $UPDATE_TYPE"
+        gh pr merge --auto --squash "$PR_URL"
